@@ -13,6 +13,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let hotKeyMonitor: HotKeyMonitor = HotKeyMonitor()
     let clock = ContinuousClock()
     let state = EvieState()
+    let speechUtil: SpeechUtil = SpeechUtil()
+    var startTask: Task<Void, Never>?
     
     func applicationDidFinishLaunching(_ notification: Notification) {
         permissionChecks()
@@ -80,22 +82,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeyMonitor.start()
         hotKeyMonitor.onPress = {
             self.state.isListening = true
+            self.state.transcript = ""
+            
+            // Keep a handle on the startup so onRelease can wait for it
+            self.startTask = Task { @MainActor in
+                do {
+                    try await self.speechUtil.listenAndAnalyze()
+                } catch {
+                    print("Speech start failed: \(error)")
+                }
+            }
         }
         hotKeyMonitor.onRelease = {
-            let start = self.clock.now
             self.state.isListening = false
             Task { @MainActor in
                 do {
+                    // Make sure startup finished before stopping
+                    await self.startTask?.value
+                    
                     let ids:[Int] = []
-                    let img = try await ScreenCapture.capture(includedWindowIds: ids)
+                    let (img, transcript) = try await (
+                        ScreenCapture.capture(includedWindowIds: ids),
+                        self.speechUtil.stopAndGetText()
+                    )
                     self.state.capture = img
-                    print("width \(img.width), height \(img.height)")
-                    print(self.clock.now - start)
+                    self.state.transcript = transcript
+                    print("You Said: ", transcript)
+                    
                 } catch {
                     print("Failed to capture \(error)")
                 }
             }
         }
     }
-    
 }
